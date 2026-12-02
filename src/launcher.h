@@ -7,7 +7,7 @@
 #include "librecomp/game.hpp"
 #include "iss_netplay.h"
 
-#define ISS_APP_NAME "Mabecs International Superstar Soccer 2000 - v1.5"
+#define ISS_APP_NAME "Mabecs International Superstar Soccer 2000 - v1.6"
 
 struct SDL_Window;
 struct IssVersion;
@@ -19,6 +19,7 @@ namespace iss {
         bool fullscreen = false;
         bool widescreen = true;
         bool full_detail = true;  // players always use their best model (no distance LOD)
+        bool player_shadows = true;
         std::string version;  // id of the version last played (src/iss_version.cpp)
 
         // Netplay settings

@@ -1,0 +1,29 @@
+diff --git a/src/gbi/rt64_gbi_rdp.cpp b/src/gbi/rt64_gbi_rdp.cpp
+index 6255872..3bd491c 100644
+--- a/src/gbi/rt64_gbi_rdp.cpp
++++ b/src/gbi/rt64_gbi_rdp.cpp
+@@ -10,0 +11,3 @@
++#include <cstdlib>
++#include <cstring>
++
+@@ -130 +133 @@ namespace RT64 {
+-            const uint16_t z = (*dl)->p1(16, 16);
++            uint16_t z = (*dl)->p1(16, 16);
+@@ -131,0 +135,17 @@ namespace RT64 {
++
++            // ISS2000's player-shadow pass selects primitive Z at 0x7FFF while
++            // depth compare is enabled. RT64 maps that to the far plane, so the
++            // shadow fails against the pitch. When enabled in the Launcher, place
++            // this exact translucent pass at the near plane; keep Z writes enabled
++            // so overlapping shadow triangles blend only once per pixel.
++            static const bool playerShadowsEnabled = [] {
++                const char *value = std::getenv("ISS_PLAYER_SHADOWS");
++                return value == nullptr || std::strcmp(value, "0") != 0;
++            }();
++            if (playerShadowsEnabled && z == 0x7FFF && dz == 0x7FFF && state->rsp->otherModeStackSize > 0) {
++                const interop::OtherMode &otherMode = state->rsp->otherModeStack[state->rsp->otherModeStackSize - 1];
++                if (otherMode.zSource() == G_ZS_PRIM && otherMode.zMode() == ZMODE_XLU && otherMode.zCmp() && otherMode.zUpd()) {
++                    z = 0;
++                }
++            }
++

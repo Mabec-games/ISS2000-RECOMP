@@ -26,6 +26,9 @@ the launcher detects which one you give it:
 `.z64`, `.n64` and `.v64` byte orders are all accepted. The European versions have their own languages (set under
 Option > Language) and a harder single-player game.
 
+## New in v1.6
+- **Player shadows**: restores player shadows in N64 and high resolution modes, adds a Launcher on/off switch, and fixes shadow depth so overlapping mesh triangles keep a consistent shade.
+
 ## New in v1.5
 - **Windows offline audio fix**: restores the 256-sample audio device buffer for offline and local 2-player play
   (while keeping the deeper 1024-sample buffer for online matches), fixing the v1.4 Windows audio crackles,
@@ -167,7 +170,9 @@ gameplay compatibility.
 See [NOTES.md](NOTES.md) for the full pipeline (overlay discovery, symbol generation, recompilation, hooks,
 Debian 12 portable build, AppImage packaging). Third-party sources go in `ext/` (N64Recomp, N64ModernRuntime,
 RT64; see NOTES.md); apply `patches/N64ModernRuntime-vi-rate.patch` (50 Hz support for the European versions) and
-then `patches/N64ModernRuntime-netplay.patch` (online VI pacing, restart after a match) to N64ModernRuntime. Generated code is produced locally from your ROMs and is not part of this repository.
+then `patches/N64ModernRuntime-netplay.patch` (online VI pacing, restart after a match) to N64ModernRuntime.
+Apply `patches/RT64-player-shadows.patch` to RT64 for the player-shadow depth fix. Generated code is produced locally
+from your ROMs and is not part of this repository.
 
 Windows: with Visual Studio 2022 (Build Tools: "Desktop development with C++" + "C++ Clang tools for Windows") and
 Python 3, run `tools\build_windows.bat` (clang-cl + Ninja, output in `build-win\`), then

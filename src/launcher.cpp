@@ -165,6 +165,7 @@ iss::LauncherSettings iss::load_launcher_settings(const std::filesystem::path& d
         if (key == "fullscreen") s.fullscreen = value == "1";
         else if (key == "widescreen") s.widescreen = value == "1";
         else if (key == "full_detail") s.full_detail = value == "1";
+        else if (key == "player_shadows") s.player_shadows = value == "1";
         else if (key == "version") s.version = value;
         else if (key == "room_words") s.room_words = value;
         else if (key == "region" && iss::net::is_room_region(value)) s.region = value;
@@ -177,6 +178,7 @@ void iss::save_launcher_settings(const std::filesystem::path& data_dir, const La
     out << "fullscreen " << (s.fullscreen ? 1 : 0) << "\n";
     out << "widescreen " << (s.widescreen ? 1 : 0) << "\n";
     out << "full_detail " << (s.full_detail ? 1 : 0) << "\n";
+    out << "player_shadows " << (s.player_shadows ? 1 : 0) << "\n";
     if (!s.version.empty()) out << "version " << s.version << "\n";
     if (!s.room_words.empty()) out << "room_words " << s.room_words << "\n";
     out << "region " << s.region << "\n";
@@ -268,6 +270,7 @@ const IssVersion* iss::run_launcher(const std::filesystem::path& data_dir, Launc
         BTN_FULLSCREEN,
         BTN_WIDESCREEN,
         BTN_DETAIL,
+        BTN_PLAYER_SHADOWS,
         BTN_QUIT,
         MAIN_BTN_COUNT
     };
@@ -415,6 +418,7 @@ const IssVersion* iss::run_launcher(const std::filesystem::path& data_dir, Launc
                 case BTN_FULLSCREEN: settings.fullscreen = !settings.fullscreen; break;
                 case BTN_WIDESCREEN: settings.widescreen = !settings.widescreen; break;
                 case BTN_DETAIL: settings.full_detail = !settings.full_detail; break;
+                case BTN_PLAYER_SHADOWS: settings.player_shadows = !settings.player_shadows; break;
                 case BTN_QUIT: running = false; break;
             }
         }
@@ -573,19 +577,26 @@ const IssVersion* iss::run_launcher(const std::filesystem::path& data_dir, Launc
             buttons[BTN_FULLSCREEN].label = std::string("Fullscreen: ") + (settings.fullscreen ? "On" : "Off");
             buttons[BTN_WIDESCREEN].label = std::string("Widescreen: ") + (settings.widescreen ? "On" : "Off");
             buttons[BTN_DETAIL].label = std::string("Detail: ") + (settings.full_detail ? "Full" : "N64");
+            buttons[BTN_PLAYER_SHADOWS].label = std::string("Player shadows: ") + (settings.player_shadows ? "On" : "Off");
             buttons[BTN_QUIT].label = "Quit";
 
             const float bh = 52, gap = 11;
             std::array<float, MAIN_BTN_COUNT> widths;
-            float total = (MAIN_BTN_COUNT - 1) * gap;
             for (int i = 0; i < MAIN_BTN_COUNT; i++) {
                 widths[i] = std::max(115.0f, text_width(normal, buttons[i].label) + 28);
-                total += widths[i];
             }
-            float x = vw / 2 - total / 2;
-            for (int i = 0; i < MAIN_BTN_COUNT; i++) {
-                buttons[i].rect = { x, vh - 170, widths[i], bh };
-                x += widths[i] + gap;
+            constexpr int top_row_count = 5;
+            for (int row = 0; row < 2; row++) {
+                const int start = row == 0 ? 0 : top_row_count;
+                const int end = row == 0 ? top_row_count : MAIN_BTN_COUNT;
+                float total = (end - start - 1) * gap;
+                for (int i = start; i < end; i++) total += widths[i];
+                float x = vw / 2 - total / 2;
+                const float y = row == 0 ? vh - 235 : vh - 170;
+                for (int i = start; i < end; i++) {
+                    buttons[i].rect = { x, y, widths[i], bh };
+                    x += widths[i] + gap;
+                }
             }
         }
         else if (screen == SCREEN_ONLINE_MENU) {

@@ -687,6 +687,7 @@ int main(int argc, char** argv) {
         reset_audio(online);
         apply_graphics_config(settings);
         iss_set_full_player_detail(online ? 1 : settings.full_detail);
+        SDL_setenv("ISS_PLAYER_SHADOWS", settings.player_shadows ? "1" : "0", 1);
         iss_controller_pak_set_online(online);
 
         if (net_cfg.mode != iss::net::NET_MODE_OFFLINE && !iss::net::init(net_cfg, version->id)) {
