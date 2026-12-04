@@ -99,13 +99,13 @@ namespace {
                                    std::to_string(channel + 1) + iss_version().pak_suffix + ".mpk");
             std::ifstream in(pak.path, std::ios::binary);
             if (in && in.read(reinterpret_cast<char*>(pak.data.data()), pak_size)) {
-                fprintf(stderr, "[pak] port %d: loaded %s\n", channel + 1, pak.path.string().c_str());
+                fprintf(stderr, "[pak] port %d: loaded %s\n", channel + 1, reinterpret_cast<const char*>(pak.path.u8string().c_str()));
             }
             else {
                 format(pak.data);
                 std::ofstream out(pak.path, std::ios::binary | std::ios::trunc);
                 out.write(reinterpret_cast<const char*>(pak.data.data()), pak_size);
-                fprintf(stderr, "[pak] port %d: created formatted pak %s\n", channel + 1, pak.path.string().c_str());
+                fprintf(stderr, "[pak] port %d: created formatted pak %s\n", channel + 1, reinterpret_cast<const char*>(pak.path.u8string().c_str()));
             }
             pak.loaded = true;
             if (online_pak.load()) {

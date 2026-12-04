@@ -26,6 +26,16 @@ the launcher detects which one you give it:
 `.z64`, `.n64` and `.v64` byte orders are all accepted. The European versions have their own languages (set under
 Option > Language) and a harder single-player game.
 
+## New in v1.7
+- **Windows: fixes the game closing right after Play** (v1.4 to v1.6). The Direct3D 12 shaders were built with a
+  different shader compiler version than the one shipped in the zip, so the game aborted as soon as it started
+  drawing. They are now built exactly as in v1.3.
+- **Windows zip is standalone**: the Visual C++ runtime is included, nothing else to install.
+- **Windows data stays in the game folder**: your ROM copy, Controller Pak saves and settings are kept in the `data`
+  folder next to the exe (copied from `%APPDATA%\iss2000recomp` on first start, so nothing is lost).
+- **Windows crash log**: `data\log.txt` records each session, and if the game ever closes because of an error it
+  says so and names the file to send.
+
 ## New in v1.6
 - **Player shadows**: restores player shadows in N64 and high resolution modes, adds a Launcher on/off switch, and fixes shadow depth so overlapping mesh triangles keep a consistent shade.
 
@@ -97,8 +107,12 @@ v1.2 adds support for both European (PAL) releases of the game, in the same AppI
 Get it from [Releases](../../releases).
 - **Linux**: the AppImage. Runs on Debian 12+, Ubuntu 22.04+ and newer distros (glibc 2.34+, Vulkan GPU).
   Data is stored in `~/.local/share/iss2000recomp`.
-- **Windows**: the zip. Extract it anywhere and run `ISS2000Recompiled.exe` (keep the DLLs next to it).
-  Windows 10/11 64-bit with a Direct3D 12 or Vulkan GPU. Data is stored in `%APPDATA%\iss2000recomp`.
+- **Windows**: the zip. Extract it anywhere you can write to (not Program Files) and run `ISS2000Recompiled.exe`;
+  nothing else to install (the Visual C++ runtime and all other DLLs are included, keep them next to the exe).
+  Windows 10/11 64-bit with a Direct3D 12 or Vulkan GPU. Everything the game stores (your ROM copy, Controller Pak
+  saves, settings, `log.txt`) is in the `data` folder next to the exe: keep that folder when you update (extract
+  the new zip over the old folder, or copy `data` across). The first start copies data from earlier versions
+  (`%APPDATA%\iss2000recomp`). If the game closes unexpectedly, `data\log.txt` shows what happened.
 
 ## Controls
 Gamepad or keyboard (arrows/WASD stick, X = A, C = B, Z = Z, Enter = Start, Q/E = L/R, IJKL = C buttons).
@@ -174,8 +188,13 @@ then `patches/N64ModernRuntime-netplay.patch` (online VI pacing, restart after a
 Apply `patches/RT64-player-shadows.patch` to RT64 for the player-shadow depth fix. Generated code is produced locally
 from your ROMs and is not part of this repository.
 
-Windows: with Visual Studio 2022 (Build Tools: "Desktop development with C++" + "C++ Clang tools for Windows") and
-Python 3, run `tools\build_windows.bat` (clang-cl + Ninja, output in `build-win\`), then
+Windows: cross-compiled on Linux with clang-cl and an [xwin](https://github.com/Jake-Shadle/xwin) MSVC/SDK
+(`build-win/`, toolchain `ext/xwin/toolchain.cmake`), with `patches/RT64-windows-cross-build.patch` applied to RT64
+and Wine installed (the D3D12 shaders must be built by RT64's own `dxc.exe`); `tools/fetch_vcredist.sh` fetches the Visual C++ runtime
+DLLs the zip ships, and `tools/make_windows_zip.sh` writes `dist/Mabecs_ISS2000_Widescreen-Windows-x64.zip` (it
+refuses to package if any DLL the exe needs is missing). On Windows itself: with Visual Studio 2022 (Build Tools:
+"Desktop development with C++" + "C++ Clang tools for Windows") and Python 3, run `tools\build_windows.bat` (clang-cl +
+Ninja, output in `build-win\`; the runtime DLLs come from the VS install), then
 `powershell -ExecutionPolicy Bypass -File tools\make_windows_zip.ps1` for the release zip in `dist\`.
 
 ## License

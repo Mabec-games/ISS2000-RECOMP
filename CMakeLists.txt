@@ -180,12 +180,34 @@ if (WIN32)
 ")
     set_source_files_properties(${APP_ICON_RC} PROPERTIES OBJECT_DEPENDS ${APP_ICON_ICO})
     target_sources(ISS2000Recompiled PRIVATE ${APP_ICON_RC})
-    # Runtime DLLs next to the exe: SDL2, and DXC (RT64 compiles shaders at runtime on D3D12).
+    # The zip must run on a clean Windows: ship the Visual C++ runtime next to the exe (Microsoft's app-local
+    # deployment) instead of relying on an installed VC++ Redistributable. The exe, dxcompiler.dll and dxil.dll
+    # all need it, and an older installed msvcp140.dll (< 14.40) crashes the exe at startup. Get the DLLs with
+    # tools/fetch_vcredist.sh, or point ISS_VCREDIST_DIR at VS's VC\Redist\MSVC\<ver>\x64\Microsoft.VC143.CRT.
+    set(ISS_VCREDIST_DLLS msvcp140.dll msvcp140_atomic_wait.dll vcruntime140.dll vcruntime140_1.dll)
+    set(ISS_VCREDIST_DIR "${CMAKE_SOURCE_DIR}/ext/vcredist/x64" CACHE PATH "Folder with the x64 VC++ runtime DLLs to ship")
+    if (NOT EXISTS "${ISS_VCREDIST_DIR}/msvcp140.dll" AND DEFINED ENV{VCToolsRedistDir})
+        file(GLOB _vc_crt_dir "$ENV{VCToolsRedistDir}/x64/Microsoft.VC*.CRT")
+        if (_vc_crt_dir)
+            list(GET _vc_crt_dir 0 _vc_crt_dir)
+            set(ISS_VCREDIST_DIR "${_vc_crt_dir}" CACHE PATH "Folder with the x64 VC++ runtime DLLs to ship" FORCE)
+        endif()
+    endif()
+    set(ISS_VCREDIST_PATHS)
+    foreach (dll ${ISS_VCREDIST_DLLS})
+        if (NOT EXISTS "${ISS_VCREDIST_DIR}/${dll}")
+            message(FATAL_ERROR "${dll} not found in ISS_VCREDIST_DIR (${ISS_VCREDIST_DIR}). Run tools/fetch_vcredist.sh "
+                "or set ISS_VCREDIST_DIR to VS's VC\\Redist\\MSVC\\<version>\\x64\\Microsoft.VC143.CRT.")
+        endif()
+        list(APPEND ISS_VCREDIST_PATHS "${ISS_VCREDIST_DIR}/${dll}")
+    endforeach()
+    # Runtime DLLs next to the exe: SDL2, DXC (RT64 compiles shaders at runtime on D3D12) and the VC++ runtime.
     add_custom_command(TARGET ISS2000Recompiled POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             ${CMAKE_SOURCE_DIR}/ext/rt64/src/contrib/mupen64plus-win32-deps/SDL2-2.26.3/lib/x64/SDL2.dll
             ${CMAKE_SOURCE_DIR}/ext/rt64/src/contrib/dxc/bin/x64/dxcompiler.dll
             ${CMAKE_SOURCE_DIR}/ext/rt64/src/contrib/dxc/bin/x64/dxil.dll
+            ${ISS_VCREDIST_PATHS}
             $<TARGET_FILE_DIR:ISS2000Recompiled>
     )
 endif()

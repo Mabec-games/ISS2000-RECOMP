@@ -12,6 +12,9 @@
 #include <cstdlib>
 #include <algorithm>
 #include <atomic>
+#include <fstream>
+#include <csignal>
+#include <exception>
 
 #include "SDL2/SDL.h"
 #include "SDL2/SDL_syswm.h"
@@ -185,6 +188,7 @@ namespace {
     // The runtime zero-initializes its config, which means native 320x240, 4:3, no AA. Pick modern
     // defaults; each can be overridden with an environment variable:
     //   ISS_RES=original|2x|auto  ISS_ASPECT=original|wide  ISS_MSAA=0|2|4|8  ISS_FULLSCREEN=1
+    //   ISS_API=auto|d3d12|vulkan (auto: D3D12 on Windows, Vulkan elsewhere and under Wine)
     std::string env_or(const char* name, const char* fallback) {
         const char* v = std::getenv(name);
         return v != nullptr ? std::string(v) : std::string(fallback);
@@ -200,7 +204,8 @@ namespace {
         bool wide = env_or("ISS_ASPECT", settings.widescreen ? "wide" : "original") != "original";
         cfg.ar_option = wide ? AspectRatio::Expand : AspectRatio::Original;
         cfg.hr_option = wide ? HUDRatioMode::Clamp16x9 : HUDRatioMode::Original;
-        cfg.api_option = GraphicsApi::Auto;
+        std::string api = env_or("ISS_API", "auto");
+        cfg.api_option = api == "d3d12" ? GraphicsApi::D3D12 : api == "vulkan" ? GraphicsApi::Vulkan : GraphicsApi::Auto;
         std::string msaa = env_or("ISS_MSAA", "4");
         cfg.msaa_option = msaa == "8" ? Antialiasing::MSAA8X : msaa == "2" ? Antialiasing::MSAA2X : msaa == "0" ? Antialiasing::None : Antialiasing::MSAA4X;
         cfg.rr_option = RefreshRate::Original;
@@ -540,12 +545,61 @@ extern "C" float iss_cull_widen_factor(void) {
     return cull_widen_factor.load();
 }
 
-// Per-user data folder (stored ROM, Controller Pak, settings): $ISS_DATA_DIR, else
-// $XDG_DATA_HOME/iss2000recomp, else ~/.local/share/iss2000recomp (Windows: %APPDATA%\iss2000recomp).
+#ifdef _WIN32
+// Folder of the running exe (where the Windows zip was extracted).
+static std::filesystem::path exe_dir() {
+    std::vector<wchar_t> buf(32768);
+    DWORD n = GetModuleFileNameW(nullptr, buf.data(), (DWORD)buf.size());
+    if (n == 0 || n >= buf.size()) return {};
+    return std::filesystem::path(std::wstring(buf.data(), n)).parent_path();
+}
+
+// Messages from get_data_dir(), printed once the log is open.
+static std::string data_dir_notes;
+
+// True if a file can be created in dir (creating dir if needed).
+static bool dir_is_writable(const std::filesystem::path& dir) {
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    if (!std::filesystem::is_directory(dir, ec)) return false;
+    const std::filesystem::path probe = dir / ".write_test";
+    bool ok = false;
+    {
+        std::ofstream out(probe, std::ios::binary | std::ios::trunc);
+        ok = out && (out << "ok") && out.flush();
+    }
+    std::filesystem::remove(probe, ec);
+    return ok;
+}
+#endif
+
+// Data folder (stored ROM, Controller Pak, settings, mods/saves, log): $ISS_DATA_DIR, else
+// Windows: the "data" folder next to the exe, so everything stays where the zip was extracted (falls back to
+//   %APPDATA%\iss2000recomp if that folder isn't writable, e.g. under Program Files). On first use it gets a copy
+//   of an existing %APPDATA%\iss2000recomp (used up to v1.6), so the stored ROM and Controller Pak saves carry over;
+// Linux: $XDG_DATA_HOME/iss2000recomp, else ~/.local/share/iss2000recomp.
 static std::filesystem::path get_data_dir() {
 #ifdef _WIN32
     if (const wchar_t* d = _wgetenv(L"ISS_DATA_DIR")) return d;
-    if (const wchar_t* a = _wgetenv(L"APPDATA"); a != nullptr && a[0] != L'\0') return std::filesystem::path(a) / "iss2000recomp";
+    std::filesystem::path appdata_dir;
+    if (const wchar_t* a = _wgetenv(L"APPDATA"); a != nullptr && a[0] != L'\0') appdata_dir = std::filesystem::path(a) / "iss2000recomp";
+    if (const std::filesystem::path exe = exe_dir(); !exe.empty()) {
+        const std::filesystem::path portable = exe / "data";
+        std::error_code ec;
+        const bool existed = std::filesystem::exists(portable, ec);
+        if (dir_is_writable(portable)) {
+            if (!existed && !appdata_dir.empty() && std::filesystem::is_directory(appdata_dir, ec)) {
+                std::filesystem::copy(appdata_dir, portable,
+                    std::filesystem::copy_options::recursive | std::filesystem::copy_options::skip_existing, ec);
+                data_dir_notes += "Copied the old data folder " + std::string(reinterpret_cast<const char*>(appdata_dir.u8string().c_str())) +
+                    (ec ? " (some files failed)\n" : "\n");
+            }
+            return portable;
+        }
+        data_dir_notes += "Can't write to " + std::string(reinterpret_cast<const char*>(portable.u8string().c_str())) +
+            "; using %APPDATA%\\iss2000recomp instead\n";
+    }
+    if (!appdata_dir.empty()) return appdata_dir;
 #else
     if (const char* d = std::getenv("ISS_DATA_DIR")) return d;
 #endif
@@ -554,18 +608,62 @@ static std::filesystem::path get_data_dir() {
     return std::filesystem::current_path() / "iss2000recomp_data";
 }
 
+#ifdef _WIN32
+static std::wstring log_path_w;
+
+// abort() (an uncaught exception or another fatal error) otherwise closes the game silently: note it in the log
+// and tell the player which file to send.
+static void on_abort_signal(int) {
+    std::string what;
+    if (std::exception_ptr e = std::current_exception()) {
+        try { std::rethrow_exception(e); }
+        catch (const std::exception& ex) { what = ex.what(); }
+        catch (...) {}
+    }
+    fprintf(stderr, "Fatal error: the game was aborted%s%s\n", what.empty() ? "" : ": ", what.c_str());
+    fflush(stdout);
+    fflush(stderr);
+    std::wstring msg = L"The game closed because of an error.";
+    if (!log_path_w.empty()) {
+        msg += L"\n\nPlease send this file when reporting the problem:\n" + log_path_w;
+    }
+    MessageBoxW(nullptr, msg.c_str(), L"" ISS_APP_NAME, MB_OK | MB_ICONERROR | MB_TOPMOST);
+}
+#endif
+
 int main(int argc, char** argv) {
 #ifdef _WIN32
     // GUI program: when started from a terminal (and the log isn't redirected), show the log there.
-    if (GetStdHandle(STD_ERROR_HANDLE) == nullptr && AttachConsole(ATTACH_PARENT_PROCESS)) {
+    bool have_output = GetStdHandle(STD_ERROR_HANDLE) != nullptr;
+    if (!have_output && AttachConsole(ATTACH_PARENT_PROCESS)) {
         freopen("CONOUT$", "w", stdout);
         freopen("CONOUT$", "w", stderr);
+        have_output = true;
     }
     // Sharp launcher and game windows on scaled displays (sizes are then in pixels).
     SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
 #endif
     const std::filesystem::path data_dir = get_data_dir();
     std::filesystem::create_directories(data_dir);
+#ifdef _WIN32
+    // Started by double-click: write the log to <data>\log.txt (replaced on each start), unbuffered so the last
+    // lines before a crash are kept.
+    if (!have_output) {
+        const std::filesystem::path log_path = data_dir / "log.txt";
+        if (FILE* f = _wfopen(log_path.c_str(), L"w")) {
+            fclose(f);
+            if (_wfreopen(log_path.c_str(), L"a", stderr) != nullptr) {
+                _wfreopen(log_path.c_str(), L"a", stdout);
+                setvbuf(stdout, nullptr, _IONBF, 0);
+                setvbuf(stderr, nullptr, _IONBF, 0);
+                log_path_w = log_path.wstring();
+            }
+        }
+    }
+    signal(SIGABRT, on_abort_signal);
+    fprintf(stderr, "%s\n%sData folder: %s\n", ISS_APP_NAME, data_dir_notes.c_str(),
+        reinterpret_cast<const char*>(data_dir.u8string().c_str()));
+#endif
     recomp::register_config_path(data_dir);
     iss_controller_pak_set_data_dir(reinterpret_cast<const char*>(data_dir.u8string().c_str()));
 

@@ -1,7 +1,8 @@
 # Package the Windows build (tools\build_windows.bat) as a zip: the exe plus the DLLs it needs next to it.
 #   powershell -ExecutionPolicy Bypass -File tools\make_windows_zip.ps1 [build dir, default build-win]
 # Output: dist\Mabecs_ISS2000_Widescreen-Windows-x64.zip
-# Relies on Windows 10/11 for D3D12 (or a Vulkan driver) and the Universal C runtime.
+# Standalone: ships the VC++ runtime DLLs (copied into the build dir by CMake); relies only on Windows 10/11
+# (Universal C runtime, D3D12 or a Vulkan driver).
 param([string]$BuildDir = "build-win")
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
@@ -13,7 +14,7 @@ if (Test-Path $Stage) { Remove-Item -Recurse -Force $Stage }
 New-Item -ItemType Directory -Force (Join-Path $Stage "licenses") | Out-Null
 
 Copy-Item (Join-Path $Build "ISS2000Recompiled.exe") $Stage
-foreach ($dll in "SDL2.dll", "dxcompiler.dll", "dxil.dll") {
+foreach ($dll in "SDL2.dll", "dxcompiler.dll", "dxil.dll", "msvcp140.dll", "msvcp140_atomic_wait.dll", "vcruntime140.dll", "vcruntime140_1.dll") {
     Copy-Item (Join-Path $Build $dll) $Stage
 }
 Copy-Item (Join-Path $Root "LICENSE") (Join-Path $Stage "licenses\LICENSE.txt")

@@ -199,12 +199,53 @@ gdb: ptrace_scope=1 blocks attaching, so run the game under gdb inside gamescope
   from assets/iss2000recomp.png (tools/png_to_ico.py, PNG-in-ICO) via an .rc. Post-build copies SDL2.dll,
   dxcompiler.dll, dxil.dll next to the exe. -march=nehalem is passed as /clang:-march=nehalem.
 - Host (src/main.cpp): window handle = HWND + GetCurrentThreadId() (no SDL_WINDOW_VULKAN; RT64 picks D3D12 or
-  Vulkan), data dir %APPDATA%\iss2000recomp (ISS_DATA_DIR still wins), paths passed as UTF-8, per-monitor-v2 DPI
+  Vulkan), data dir <exe dir>\data after v1.6 (was %APPDATA%\iss2000recomp; see "Windows cross-build"),
+  paths passed as UTF-8, per-monitor-v2 DPI
   awareness, stderr goes to the parent console when started from a terminal and not redirected. nfd uses the
   native Windows dialog. Launcher code unchanged.
 - Verified: USA boot/intro/title at the usual 60/30 fps with steady audio; Europe Fr,It at 50 Hz settling at 25 fps.
   Launcher confirmed by the user on Windows (from the release zip): ROM selection and an EU ROM loading and playing.
-- Package: tools\make_windows_zip.ps1 -> dist\Mabecs_ISS2000_Widescreen-Windows-x64.zip (exe, 3 DLLs, licenses).
+- Package: tools\make_windows_zip.ps1 -> dist\Mabecs_ISS2000_Widescreen-Windows-x64.zip (exe, 7 DLLs, licenses).
+
+## Windows cross-build on Linux (v1.4+) and standalone zip (2026-12-04)
+- The release zips since v1.4 are built on Linux: build-win/ configured with ext/xwin/toolchain.cmake (xwin MSVC
+  14.44 CRT + Win11 SDK 10.0.26100, host clang-cl/lld-link, file_to_c from build/rt64). Needs
+  patches/RT64-windows-cross-build.patch in ext/rt64 and wine on the host. `cmake --build build-win`, then
+  tools/make_windows_zip.sh.
+- **Windows crash after Play in v1.4-v1.6 (found 2026-12-04)**: WER 0xc0000409 in ucrtbase.dll = abort(). Cause: the
+  cross-build compiled RT64's DXIL shaders with dxc-linux (DXC 1.8.0.4461), but the zip ships RT64's Windows
+  dxcompiler.dll/dxil.dll (1.7.0.4147). On D3D12, RT64 builds specialized raster shaders at runtime: it compiles
+  generated HLSL with dxcompiler.dll and *links* it with the embedded RasterVS/PS(MS)Library blobs (lib_6_3). DXC 1.8
+  stamps libraries with a VERS part; the 1.7 linker fails ("Cannot link libraries with conflicting compiler
+  versions"), checkResultForError throws std::runtime_error on an RT64 worker thread -> terminate -> abort. Every
+  D3D12 PC crashed; v1.3 (built with dxc.exe on Windows) works. Wine never showed it: RT64's Automatic API picks
+  Vulkan under Wine (Sommelier::detectWine), and Vulkan uses SPIR-V spec constants, no DXIL linking.
+  Fix: patches/RT64-windows-cross-build.patch makes the Linux cross-build run RT64's dxc.exe 1.7 under Wine (private
+  prefix build-win/dxc-wineprefix, created headless at configure; Z: paths) for DXIL; SPIR-V stays on dxc-linux.
+  All 51 embedded DXIL containers are then byte-identical to v1.3's. make_windows_zip.sh refuses an exe whose
+  DXIL has a VERS part.
+  Reproduce/test D3D12 under Wine: vkd3d-proton d3d12.dll + d3d12core.dll and DXVK dxgi.dll (GE-Proton) next to the
+  exe, WINEDLLOVERRIDES="d3d12,d3d12core,dxgi=n", DXVK_CONFIG="dxgi.customVendorId = 1234" (else RT64's NVIDIA
+  old-driver workaround switches to Vulkan), ISS_API=d3d12 (new override: auto|d3d12|vulkan), ISS_FPS=1.
+  Old exe: abort within seconds with the error above in data\log.txt; fixed exe: 60/30 fps, no abort.
+- Also checked, not the cause: the VC++ runtime (an old msvcp140.dll, tested 14.00 under Wine, crashes with a null
+  access violation *before* the launcher, because the 14.40+ STL makes std::mutex constexpr); pak log
+  `path.string()` throws on non-ANSI paths (fixed anyway: u8string).
+- Standalone zip: the exe links the VC++ runtime dynamically (/MD) and dxcompiler.dll/dxil.dll need it too, so the
+  zip ships msvcp140, msvcp140_atomic_wait, vcruntime140, vcruntime140_1 (app-local, Microsoft's
+  Microsoft.VC.14.44.17.14.CRT.Redist.X64.base package; tools/fetch_vcredist.sh -> ext/vcredist/x64, sha256
+  pinned). CMake copies them next to the exe (ISS_VCREDIST_DIR, else $VCToolsRedistDir on a VS build) and fails
+  configure without them. make_windows_zip.sh refuses to package if any imported DLL is neither shipped nor a
+  Windows system DLL. UCRT (api-ms-win-crt-*) is part of Windows 10/11 and isn't shipped.
+- Portable data: <exe dir>\data (ISS_DATA_DIR still wins). First start copies an existing %APPDATA%\iss2000recomp
+  into it (copy, skip_existing; the old folder stays). Falls back to %APPDATA%\iss2000recomp if the exe folder
+  isn't writable (probe file), e.g. Program Files.
+- Log: when started without a console (double-click), stdout+stderr go to <data>\log.txt (truncated per start,
+  unbuffered). A SIGABRT handler (UCRT's abort() raises it before __fastfail) logs "Fatal error: the game was
+  aborted" (+ exception text if available) and shows a message box naming the log file.
+- Verified under Wine 11.22 in gamescope headless (scratch prefix): bundled DLLs load as native from the exe folder,
+  migration copies the stored ROM + pak and --no-launcher boots from it, log.txt via `wine start /unix` (a plain
+  `wine exe` keeps std handles, so no log), read-only folder falls back to %APPDATA%. Linux build unaffected.
 
 ## Possible next steps
 - Rumble Pak option, controller remapping, texture-pack dump/load (ISS_DEV / ISS_TEXTURE_PACK idea).

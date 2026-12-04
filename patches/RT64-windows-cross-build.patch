@@ -1,0 +1,79 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 55b5d67..9e0def1 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -36,7 +36,24 @@ function(preprocess INFILE OUTFILE OPTIONS)
+ endfunction()
+ 
+ if (WIN32)
+-    set (DXC "${PROJECT_SOURCE_DIR}/src/contrib/dxc/bin/x64/dxc.exe")
++    if (CMAKE_CROSSCOMPILING AND CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
++        set (DXC "LD_LIBRARY_PATH=${PROJECT_SOURCE_DIR}/src/contrib/dxc/lib/x64" "${PROJECT_SOURCE_DIR}/src/contrib/dxc/bin/x64/dxc-linux")
++        # DXIL must come from the same compiler as the dxcompiler.dll shipped next to the exe: on D3D12, RT64 links
++        # its precompiled shader libraries with shaders compiled at runtime, and DXC refuses to link libraries from
++        # different compiler versions (dxc-linux is 1.8.0.4461, dxc.exe/dxcompiler.dll are 1.7.0.4147). So run the
++        # Windows dxc.exe under Wine, in a private prefix; paths get a Z: prefix so they aren't read as /options.
++        find_program(WINE_EXECUTABLE wine REQUIRED)
++        set (DXC_WINEPREFIX "${CMAKE_BINARY_DIR}/dxc-wineprefix")
++        set (DXC_WINE_ENV env -u DISPLAY -u WAYLAND_DISPLAY "WINEPREFIX=${DXC_WINEPREFIX}" "WINEDEBUG=-all" "WINEDLLOVERRIDES=mscoree=;mshtml=")
++        if (NOT EXISTS "${DXC_WINEPREFIX}/system.reg")
++            execute_process(COMMAND ${DXC_WINE_ENV} "${WINE_EXECUTABLE}" wineboot -i RESULT_VARIABLE _wineboot_result)
++            execute_process(COMMAND ${DXC_WINE_ENV} wineserver -w)
++        endif()
++        set (DXC_DXIL ${DXC_WINE_ENV} "${WINE_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/src/contrib/dxc/bin/x64/dxc.exe")
++        set (DXC_DXIL_PATH_PREFIX "Z:")
++    else()
++        set (DXC "${PROJECT_SOURCE_DIR}/src/contrib/dxc/bin/x64/dxc.exe")
++    endif()
+     add_compile_definitions(
+         NOMINMAX
+         __PRFCHWINTRIN_H
+@@ -125,9 +142,21 @@ function(build_shader_spirv_impl TARGETOBJ FILENAME TARGET_NAME OUTNAME)
+ endfunction()
+ 
+ function(build_shader_dxil_impl TARGETOBJ FILENAME TARGET_NAME OUTNAME)
+-    add_custom_command(OUTPUT ${OUTNAME}.dxil
+-        COMMAND ${DXC} ${DXC_DXIL_OPTS} ${ARGN} ${FILENAME} /Fo ${OUTNAME}.dxil
+-        DEPENDS ${FILENAME})
++    if (DXC_DXIL)
++        # Windows dxc.exe under Wine (Linux cross-build): Windows-style absolute paths.
++        set(_dxil_args)
++        foreach(_arg ${ARGN})
++            string(REGEX REPLACE "^-I/" "-I${DXC_DXIL_PATH_PREFIX}/" _arg "${_arg}")
++            list(APPEND _dxil_args "${_arg}")
++        endforeach()
++        add_custom_command(OUTPUT ${OUTNAME}.dxil
++            COMMAND ${DXC_DXIL} ${DXC_DXIL_OPTS} ${_dxil_args} ${DXC_DXIL_PATH_PREFIX}${FILENAME} /Fo ${DXC_DXIL_PATH_PREFIX}${OUTNAME}.dxil
++            DEPENDS ${FILENAME})
++    else()
++        add_custom_command(OUTPUT ${OUTNAME}.dxil
++            COMMAND ${DXC} ${DXC_DXIL_OPTS} ${ARGN} ${FILENAME} /Fo ${OUTNAME}.dxil
++            DEPENDS ${FILENAME})
++    endif()
+     add_custom_command(OUTPUT ${OUTNAME}.dxil.c
+         COMMAND file_to_c ${OUTNAME}.dxil ${TARGET_NAME}BlobDXIL ${OUTNAME}.dxil.c ${OUTNAME}.dxil.h
+         DEPENDS ${OUTNAME}.dxil file_to_c
+diff --git a/src/tools/file_to_c/CMakeLists.txt b/src/tools/file_to_c/CMakeLists.txt
+index 22ee3eb..c918a53 100644
+--- a/src/tools/file_to_c/CMakeLists.txt
++++ b/src/tools/file_to_c/CMakeLists.txt
+@@ -2,11 +2,13 @@ cmake_minimum_required(VERSION 3.20)
+ project(file_to_c)
+ set(CMAKE_CXX_STANDARD 17)
+ 
+-add_executable(file_to_c "file_to_c.cpp")
++if (NOT TARGET file_to_c)
++    add_executable(file_to_c "file_to_c.cpp")
+ 
+-if (APPLE)
+-    set_target_properties(file_to_c PROPERTIES
+-        XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY "-"
+-        XCODE_ATTRIBUTE_CODE_SIGN_ENTITLEMENTS ${CMAKE_CURRENT_SOURCE_DIR}/../../../rt64.entitlements
+-    )
++    if (APPLE)
++        set_target_properties(file_to_c PROPERTIES
++            XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY "-"
++            XCODE_ATTRIBUTE_CODE_SIGN_ENTITLEMENTS ${CMAKE_CURRENT_SOURCE_DIR}/../../../rt64.entitlements
++        )
++    endif()
+ endif()
